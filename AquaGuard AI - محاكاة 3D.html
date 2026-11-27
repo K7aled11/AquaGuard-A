@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AquaGuard AI - محاكاة 3D</title>
+<style>
+:root{--bg:#f4f8fb;--card:#fff;--text:#0d2b3e;--muted:#5b7384;--accent:#0a7ea4;--danger:#d62828;}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0b1d28;--card:#122a38;--text:#e6f1f6;--muted:#8fa9b8;--accent:#4cc9f0;--danger:#ff5c5c;}}
+:root[data-theme="dark"]{--bg:#0b1d28;--card:#122a38;--text:#e6f1f6;--muted:#8fa9b8;--accent:#4cc9f0;--danger:#ff5c5c;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Tahoma,"Segoe UI",system-ui,sans-serif;padding:16px;}
+.wrap{max-width:960px;margin:0 auto}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:14px;margin-bottom:12px;line-height:1.7}
+#view{position:relative}
+#c3d{width:100%;height:460px;display:block;border-radius:12px;cursor:grab;touch-action:none}
+.tag{position:absolute;transform:translate(-50%,-130%);font-size:12px;padding:2px 7px;border-radius:6px;background:rgba(10,30,40,.72);color:#fff;white-space:nowrap;pointer-events:none}
+.tag.alert{background:var(--danger);font-weight:bold}
+.hint{font-size:12px;color:var(--muted);margin-top:6px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);background:transparent;color:var(--text);cursor:pointer}
+button.primary{background:var(--accent);color:#fff}
+button.danger{border-color:var(--danger);color:var(--danger)}
+label{font-size:14px;color:var(--muted);display:flex;align-items:center;gap:6px}
+#banner{padding:10px 14px;border-radius:10px;background:var(--card);margin:8px 0;font-weight:600;line-height:1.6}
+#banner.alert{background:var(--danger);color:#fff}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0}
+.stat{background:var(--card);border-radius:10px;padding:10px}
+.stat b{display:block;font-size:20px}
+.stat span{font-size:12px;color:var(--muted)}
+#log{background:var(--card);border-radius:10px;padding:10px;font-size:13px;max-height:170px;overflow:auto;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>AquaGuard AI: محاكاة ثلاثية الأبعاد</h1>
+<div class="sub">مشهد من فوق حمام السباحة. اسحب بالماوس عشان تدور حوالين الحمام، وعجلة الماوس للتقريب. الكاميرا بتتابع كل سباح، والنظام بيكشف الغرق من حركته، والعوامة بتتحرك ناحية الشخص.</div>
+<div id="view"><canvas id="c3d"></canvas></div>
+<div class="hint">الموديلات مبسطة (أشكال هندسية بدل إنسان حقيقي)، والهدف إنك تشوف المكان والحركة والتوقيت.</div>
+
+<div class="controls">
+<button id="play" class="primary">تشغيل</button>
+<button id="drown" class="danger">حالة غرق</button>
+<button id="float">سباح عايم على ضهره</button>
+<button id="reset">إعادة</button>
+<label>حساسية الكشف (ثواني التوقف): <input type="range" id="sens" min="1" max="8" value="3"> <span id="sensVal">3</span></label>
+<label>عدد السباحين: <input type="range" id="count" min="2" max="7" value="4"> <span id="countVal">4</span></label>
+</div>
+
+<div id="banner">النظام جاهز. اضغط "تشغيل" ثم "حالة غرق" عشان تشوف السيناريو.</div>
+<div class="stats">
+<div class="stat"><b id="sT">0.0</b><span>الوقت (ثانية)</span></div>
+<div class="stat"><b id="sDet">-</b><span>وقت الكشف من بداية الغرق</span></div>
+<div class="stat"><b id="sBuoy">-</b><span>وصول العوامة بعد الإنذار</span></div>
+<div class="stat"><b id="sGuard">-</b><span>وصول المنقذ بعد الإنذار</span></div>
+</div>
+<div id="log"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const SAMPLE=0.25, WIN=12, REACT=6, BUOY_SP=2.2, GUARD_SP=3.0;
+let running=false, simT=0, sens=3, count=4;
+let swimmers=[], alarm=null, stats={drownT:null,alertT:null};
+let buoy, guard;
+
+/* ---------- renderer / scene ---------- */
+const canvas=$('c3d');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0xcfe9f2);
+scene.fog=new THREE.Fog(0xcfe9f2,30,60);
+const camera=new THREE.PerspectiveCamera(45,1,0.1,200);
+let yaw=0, pitch=0.75, dist=20;
+function updateCam(){
+  camera.position.set(Math.cos(pitch)*Math.sin(yaw)*dist, Math.sin(pitch)*dist, Math.cos(pitch)*Math.cos(yaw)*dist);
+  camera.lookAt(0,-0.6,0);
+}
+function resize(){
+  const w=canvas.clientWidth,h=canvas.clientHeight;
+  renderer.setSize(w,h,false);
+  camera.aspect=w/h; camera.updateProjectionMatrix();
+}
+window.addEventListener('resize',resize);
+let dragging=false,lx=0,ly=0;
+canvas.addEventListener('pointerdown',e=>{dragging=true;lx=e.clientX;ly=e.clientY;canvas.style.cursor='grabbing';});
+window.addEventListener('pointerup',()=>{dragging=false;canvas.style.cursor='grab';});
+window.addEventListener('pointermove',e=>{
+  if(!dragging) return;
+  yaw-=(e.clientX-lx)*0.006;
+  pitch=clamp(pitch+(e.clientY-ly)*0.004,0.25,1.45);
+  lx=e.clientX; ly=e.clientY;
+});
+canvas.addEventListener('wheel',e=>{e.preventDefault(); dist=clamp(dist+e.deltaY*0.01,9,35);},{passive:false});
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x6aa6b8,0.9));
+const sun=new THREE.DirectionalLight(0xffffff,1.1);
+sun.position.set(6,14,5); sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-12,right:12,top:10,bottom:-10,near:1,far:40});
+scene.add(sun);
+
+// pool floor with tile texture
+const tc=document.createElement('canvas'); tc.width=tc.height=256;
+const tx=tc.getContext('2d');
+tx.fillStyle='#8fc3d1'; tx.fillRect(0,0,256,256);
+tx.fillStyle='#e6fbff'; tx.fillRect(4,4,120,120); tx.fillRect(132,132,120,120);
+tx.fillStyle='#d2f2fa'; tx.fillRect(132,4,120,120); tx.fillRect(4,132,120,120);
+const tileTex=new THREE.CanvasTexture(tc);
+tileTex.wrapS=tileTex.wrapT=THREE.RepeatWrapping; tileTex.repeat.set(7,4);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(14,8).rotateX(-Math.PI/2),new THREE.MeshStandardMaterial({map:tileTex}));
+floor.position.y=-1.5; floor.receiveShadow=true; scene.add(floor);
+
+const wallMat=new THREE.MeshStandardMaterial({map:tileTex,color:0xdffbff,roughness:0.4});
+function wall(w,d,x,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,1.6,d),wallMat);m.position.set(x,-0.7,z);m.receiveShadow=true;scene.add(m);}
+wall(14.4,0.4,0,-4.2); wall(14.4,0.4,0,4.2); wall(0.4,8.4,-7.2,0); wall(0.4,8.4,7.2,0);
+
+// deck around the pool
+const deckMat=new THREE.MeshStandardMaterial({color:0xd9d3c7,roughness:0.9});
+[[40,5.8,0,-7.1],[40,5.8,0,7.1],[12.8,8.4,-13.6,0],[12.8,8.4,13.6,0]].forEach(([w,d,x,z])=>{
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,0.2,d),deckMat);
+  m.position.set(x,0,z); m.receiveShadow=true; scene.add(m);
+});
+
+// water surface (animated)
+const wGeo=new THREE.PlaneGeometry(14,8,70,40).rotateX(-Math.PI/2);
+const wMat=new THREE.MeshPhongMaterial({color:0x2fb3d6,transparent:true,opacity:0.5,shininess:100,specular:0xffffff,depthWrite:false});
+scene.add(new THREE.Mesh(wGeo,wMat));
+const wp=wGeo.attributes.position;
+function animWater(t){
+  for(let i=0;i<wp.count;i++){
+    const x=wp.getX(i), z=wp.getZ(i);
+    wp.setY(i,0.03*Math.sin(x*1.6+t*1.8)*Math.cos(z*1.3+t*1.3)+0.012*Math.sin((x+z)*3.1-t*2.4));
+  }
+  wp.needsUpdate=true; wGeo.computeVertexNormals();
+}
+
+/* ---------- figures ---------- */
+function person(suitColor){
+  const skin=new THREE.MeshStandardMaterial({color:0xe2b38d,roughness:0.6});
+  const suit=new THREE.MeshStandardMaterial({color:suitColor,roughness:0.5});
+  const outer=new THREE.Group(), body=new THREE.Group();
+  outer.add(body);
+  const add=(geo,mat,x,y,z,parent)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.castShadow=true;parent.add(m);return m;};
+  add(new THREE.SphereGeometry(0.13,16,12),skin,0,0.55,0,body);
+  add(new THREE.CylinderGeometry(0.16,0.13,0.6,14),suit,0,0.2,0,body);
+  const legs=[-1,1].map(s=>{const p=new THREE.Group();p.position.set(s*0.08,-0.1,0);body.add(p);add(new THREE.CylinderGeometry(0.07,0.06,0.6,10),suit,0,-0.3,0,p);return p;});
+  const arms=[-1,1].map(s=>{const p=new THREE.Group();p.position.set(s*0.24,0.42,0);body.add(p);add(new THREE.CylinderGeometry(0.05,0.045,0.5,8),skin,0,-0.25,0,p);return p;});
+  scene.add(outer);
+  return {outer,body,arms,legs};
+}
+function removePerson(p){ scene.remove(p.outer); }
+
+// buoy
+const buoyG=new THREE.Group();
+const orangeMat=new THREE.MeshStandardMaterial({color:0xf77f00,roughness:0.4});
+const ring=new THREE.Mesh(new THREE.TorusGeometry(0.42,0.13,12,32),orangeMat);
+ring.rotation.x=Math.PI/2; ring.castShadow=true; buoyG.add(ring);
+const thrMat=new THREE.MeshStandardMaterial({color:0x333333});
+for(let k=0;k<3;k++){
+  const a=k*2*Math.PI/3;
+  const th=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.06,0.25,10),thrMat);
+  th.position.set(Math.cos(a)*0.42,-0.1,Math.sin(a)*0.42); buoyG.add(th);
+}
+const lightMat=new THREE.MeshStandardMaterial({color:0x44ff88,emissive:0x22aa44});
+const lamp=new THREE.Mesh(new THREE.SphereGeometry(0.07,10,8),lightMat);
+lamp.position.y=0.14; buoyG.add(lamp);
+scene.add(buoyG);
+
+// lifeguard
+function makeGuard(){
+  const p=person(0xffd166);
+  return {p,x:0,z:-7,y:0.7,heading:0,entered:false,arrived:false,startT:0,active:false};
+}
+
+// lights/tags container
+const wrapEl=$('view');
+
+/* ---------- swimmers ---------- */
+const SUITS=[0xff6b6b,0x4ecdc4,0x9b5de5,0x00bbf9,0xf15bb5,0x06d6a0,0xfb8500];
+function pick(s){ s.tx=rnd(-6,6); s.tz=rnd(-3,3); }
+function makeSwimmer(i){
+  const s={id:i+1,p:person(SUITS[i%SUITS.length]),x:rnd(-5,5),z:rnd(-2.5,2.5),y:0,
+    tx:0,tz:0,speed:rnd(1.0,1.6),vx:0,vz:0,heading:0,mode:'swim',still:0,hist:[],rev:false,
+    alerted:false,held:false,isVictim:false,timer:0,nextJit:0,jv:{x:0,z:0},
+    nextSample:Math.random()*SAMPLE,tag:document.createElement('div')};
+  s.tag.className='tag'; wrapEl.appendChild(s.tag);
+  pick(s); return s;
+}
+
+function reset(){
+  running=false; simT=0; alarm=null; stats={drownT:null,alertT:null};
+  swimmers.forEach(s=>{removePerson(s.p); s.tag.remove();});
+  swimmers=[];
+  for(let i=0;i<count;i++) swimmers.push(makeSwimmer(i));
+  buoy={x:-5.8,z:2.8,active:false,held:false};
+  buoyG.position.set(buoy.x,0,buoy.z);
+  if(guard) removePerson(guard.p);
+  guard=makeGuard();
+  $('log').innerHTML='';
+  logMsg('تمت إعادة الضبط. عدد السباحين: '+count);
+  $('sT').textContent='0.0'; $('sDet').textContent='-'; $('sBuoy').textContent='-'; $('sGuard').textContent='-';
+  setBanner('النظام جاهز. اضغط "تشغيل" ثم "حالة غرق" عشان تشوف السيناريو.',false);
+  $('play').textContent='تشغيل';
+}
+
+function logMsg(t){
+  const d=document.createElement('div');
+  d.textContent='['+simT.toFixed(1)+'ث] '+t;
+  $('log').prepend(d);
+}
+function setBanner(t,isAlert){ const b=$('banner'); b.textContent=t; b.className=isAlert?'alert':''; }
+function togglePlay(force){ running=(force===true)?true:!running; $('play').textContent=running?'إيقاف مؤقت':'تشغيل'; }
+
+/* ---------- detection ---------- */
+function sample(s){
+  s.hist.push({x:s.x,z:s.z}); if(s.hist.length>WIN+1) s.hist.shift();
+  const h=s.hist,n=h.length; if(n<2) return;
+  const sp=Math.hypot(h[n-1].x-h[n-2].x,h[n-1].z-h[n-2].z)/SAMPLE;
+  s.still = sp<0.25 ? s.still+SAMPLE : 0;
+  let rev=0,path=0;
+  for(let i=1;i<n-1;i++){
+    const ax=h[i].x-h[i-1].x, az=h[i].z-h[i-1].z, bx=h[i+1].x-h[i].x, bz=h[i+1].z-h[i].z;
+    if(Math.hypot(ax,az)>0.05 && Math.hypot(bx,bz)>0.05 && ax*bx+az*bz<0) rev++;
+  }
+  for(let i=1;i<n;i++) path+=Math.hypot(h[i].x-h[i-1].x,h[i].z-h[i-1].z);
+  const avg=path/((n-1)*SAMPLE);
+  s.rev = n>=WIN+1 && rev>=5 && avg>0.8;
+  if(!s.alerted && (s.rev || s.still>=sens)) raiseAlarm(s);
+}
+
+function raiseAlarm(s){
+  if(s.alerted) return;
+  s.alerted=true;
+  if(!alarm){
+    alarm=s; stats.alertT=simT;
+    buoy.active=true; guard.active=true; guard.startT=simT+REACT;
+    if(s.isVictim && stats.drownT!==null) $('sDet').textContent=(simT-stats.drownT).toFixed(1)+' ث';
+    else $('sDet').textContent='إنذار كاذب';
+    setBanner('🚨 إنذار! سباح رقم '+s.id+' في خطر. العوامة بتتحرك ناحيته والمسؤول اتنبه.',true);
+    logMsg('🚨 الكاميرا رصدت سلوك خطر عند سباح رقم '+s.id+'. إطلاق الإنذار.');
+    logMsg(s.isVictim?'✅ ده غرق حقيقي في السيناريو، والنظام كشفه.':'⚠ ده كان إنذار كاذب (السباح كان عايم بهدوء). النظام ماكانش عارف ده.');
+  } else {
+    logMsg('🚨 إنذار إضافي عند سباح رقم '+s.id);
+  }
+}
+
+function triggerDrown(){
+  togglePlay(true);
+  const c=swimmers.filter(s=>s.mode==='swim'&&!s.isVictim&&!s.alerted);
+  if(!c.length){ logMsg('ما فيش سباح متاح، جرب إعادة الضبط.'); return; }
+  const s=c[Math.floor(Math.random()*c.length)];
+  s.mode='struggle'; s.isVictim=true; s.timer=0; s.nextJit=0;
+  stats.drownT=simT;
+  logMsg('⚠ بداية الغرق عند سباح رقم '+s.id+': حركة عشوائية وضعف في السباحة.');
+}
+function triggerFloat(){
+  togglePlay(true);
+  const c=swimmers.filter(s=>s.mode==='swim'&&!s.isVictim&&!s.alerted);
+  if(!c.length) return;
+  const s=c[Math.floor(Math.random()*c.length)];
+  s.mode='float'; s.timer=6;
+  logMsg('سباح رقم '+s.id+' عايم على ضهره بهدوء (مش في خطر).');
+}
+
+function edgePt(v){
+  const d=[[v.x+7,'l'],[7-v.x,'r'],[v.z+4,'t'],[4-v.z,'b']].sort((a,b)=>a[0]-b[0]);
+  const k=d[0][1], e=0.3;
+  return {x:k==='l'?-7+e:k==='r'?7-e:clamp(v.x,-7,7), z:k==='t'?-4+e:k==='b'?4-e:clamp(v.z,-4,4)};
+}
+
+/* ---------- simulation step ---------- */
+function update(dt){
+  simT+=dt;
+  $('sT').textContent=simT.toFixed(1);
+  for(const s of swimmers){
+    if(s.mode==='swim'){
+      const dx=s.tx-s.x, dz=s.tz-s.z, d=Math.hypot(dx,dz)||1;
+      const st=Math.min(d,s.speed*dt);
+      s.vx=dx/d*s.speed; s.vz=dz/d*s.speed;
+      s.x+=dx/d*st; s.z+=dz/d*st;
+      if(d<0.4) pick(s);
+    } else if(s.mode==='struggle'){
+      s.timer+=dt;
+      if(s.timer>=s.nextJit){
+        const a=rnd(0,6.283), sp=rnd(2.5,4);
+        s.jv={x:Math.cos(a)*sp,z:Math.sin(a)*sp};
+        s.nextJit=s.timer+rnd(0.2,0.35);
+      }
+      s.vx=s.jv.x; s.vz=s.jv.z;
+      s.x+=s.vx*dt; s.z+=s.vz*dt;
+      if(s.timer>6){ s.mode='sink'; s.vx=s.vz=0; }
+    } else if(s.mode==='float'){
+      s.vx=s.vz=0; s.timer-=dt;
+      if(s.timer<=0) s.mode='swim';
+    } else { s.vx=s.vz=0; }
+    s.x=clamp(s.x,-6.5,6.5); s.z=clamp(s.z,-3.5,3.5);
+    if(s.mode==='sink') s.y=Math.max(-1.2,s.y-0.35*dt);
+    else { const ty=(s.mode==='struggle'||s.mode==='held')?-0.05:0; s.y+=(ty-s.y)*Math.min(1,dt*4); }
+    s.nextSample-=dt;
+    if(s.nextSample<=0){ s.nextSample+=SAMPLE; sample(s); }
+  }
+
+  if(alarm && buoy.active){
+    if(!buoy.held){
+      const dx=alarm.x-buoy.x, dz=alarm.z-buoy.z, d=Math.hypot(dx,dz)||1;
+      const st=Math.min(d,BUOY_SP*dt);
+      buoy.x+=dx/d*st; buoy.z+=dz/d*st;
+      if(d<1.0){
+        buoy.held=true; alarm.held=true; alarm.mode='held';
+        lightMat.color.set(0xff4444); lightMat.emissive.set(0xaa2222);
+        stats.buoyT=simT-stats.alertT;
+        $('sBuoy').textContent=stats.buoyT.toFixed(1)+' ث';
+        logMsg('🛟 العوامة وصلت للشخص، وهو ماسك فيها لحد ما المنقذ يوصل.');
+        setBanner('🛟 العوامة وصلت للشخص. المنقذ في الطريق.',true);
+      }
+    } else { buoy.x=alarm.x; buoy.z=alarm.z; }
+  }
+
+  if(alarm && guard.active && !guard.arrived && simT>=guard.startT){
+    const t=alarm;
+    if(!guard.entered && guard.x>-7 && guard.x<7 && guard.z>-4 && guard.z<4) guard.entered=true;
+    const tg=guard.entered?t:edgePt(t);
+    const dx=tg.x-guard.x, dz=tg.z-guard.z, d=Math.hypot(dx,dz)||1;
+    const st=Math.min(d,GUARD_SP*dt);
+    guard.x+=dx/d*st; guard.z+=dz/d*st;
+    guard.heading=Math.atan2(dx,dz);
+    guard.y+=((guard.entered?0.0:0.7)-guard.y)*Math.min(1,dt*3);
+    if(guard.entered && Math.hypot(guard.x-t.x,guard.z-t.z)<1.0){
+      guard.arrived=true;
+      stats.guardT=simT-stats.alertT;
+      $('sGuard').textContent=stats.guardT.toFixed(1)+' ث';
+      logMsg('🏊 المنقذ وصل للشخص.');
+    }
+  }
+}
+
+/* ---------- rendering of figures ---------- */
+function renderSwimmer(s,t){
+  const p=s.p, b=p.body, A=p.arms, L=p.legs;
+  const lying=(s.mode==='swim'||s.mode==='float');
+  if(s.mode==='swim'&&Math.hypot(s.vx,s.vz)>0.05) s.heading=Math.atan2(s.vz,-s.vx);
+  p.outer.rotation.y=s.heading;
+  p.outer.position.set(s.x,s.y,s.z);
+  b.rotation.z+=((lying?Math.PI/2:0.25)-b.rotation.z)*0.12;
+  if(s.mode==='swim'){
+    A[0].rotation.set(Math.sin(t*4)*1.2,0,0); A[1].rotation.set(Math.sin(t*4+Math.PI)*1.2,0,0);
+    L.forEach((l,i)=>l.rotation.set(Math.sin(t*6+i*2)*0.3,0,0));
+  } else if(s.mode==='float'){
+    A[0].rotation.set(0,0,-1.3); A[1].rotation.set(0,0,1.3);
+    L.forEach(l=>l.rotation.set(0,0,0));
+  } else if(s.mode==='struggle'){
+    A[0].rotation.set(-2.4+Math.sin(t*10)*0.8,0,0); A[1].rotation.set(-2.4+Math.sin(t*10+2)*0.8,0,0);
+    L.forEach((l,i)=>l.rotation.set(Math.sin(t*8+i)*0.5,0,0));
+  } else {
+    A[0].rotation.set(-2.5+Math.sin(t*3)*0.2,0,0); A[1].rotation.set(-2.5+Math.sin(t*3+1)*0.2,0,0);
+    L.forEach((l,i)=>l.rotation.set(Math.sin(t*3+i)*0.15,0,0));
+  }
+}
+
+function renderGuard(t){
+  const p=guard.p;
+  p.outer.position.set(guard.x,guard.y,guard.z);
+  p.outer.rotation.y=guard.heading;
+  const walk=(guard.active&&!guard.arrived)?Math.sin(t*6):0;
+  p.arms[0].rotation.set(walk*0.5,0,0); p.arms[1].rotation.set(-walk*0.5,0,0);
+  p.legs[0].rotation.set(-walk*0.4,0,0); p.legs[1].rotation.set(walk*0.4,0,0);
+}
+
+function placeTags(){
+  const w=canvas.clientWidth,h=canvas.clientHeight;
+  for(const s of swimmers){
+    const v=new THREE.Vector3(s.x,0.9,s.z).project(camera);
+    if(v.z>1){ s.tag.style.display='none'; continue; }
+    s.tag.style.display='block';
+    s.tag.style.left=((v.x+1)/2*w)+'px';
+    s.tag.style.top=((1-v.y)/2*h)+'px';
+    let txt='سباح '+s.id;
+    if(s.alerted && !s.held) txt+=' · خطر';
+    else if(s.held) txt+=' · تم إنقاذه';
+    else if(s.rev) txt+=' · بيتخبط';
+    else if(s.still>1) txt+=' · ثابت';
+    if(s.tag.textContent!==txt) s.tag.textContent=txt;
+    s.tag.className='tag'+(s.alerted&&!s.held?' alert':'');
+  }
+}
+
+/* ---------- main loop ---------- */
+let lastT=0;
+function frame(ms){
+  const t=ms/1000;
+  const dt=Math.min(0.05,t-lastT||0); lastT=t;
+  if(running) update(dt);
+  swimmers.forEach(s=>renderSwimmer(s,t));
+  renderGuard(t);
+  buoyG.position.set(buoy.x,Math.sin(t*2)*0.03,buoy.z);
+  buoyG.rotation.y=t*0.3;
+  animWater(t);
+  updateCam();
+  renderer.render(scene,camera);
+  placeTags();
+  requestAnimationFrame(frame);
+}
+
+$('play').onclick=()=>togglePlay();
+$('drown').onclick=triggerDrown;
+$('float').onclick=triggerFloat;
+$('reset').onclick=reset;
+$('sens').oninput=e=>{sens=+e.target.value; $('sensVal').textContent=sens;};
+$('count').oninput=e=>{count=+e.target.value; $('countVal').textContent=count;};
+$('count').onchange=reset;
+
+resize();
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
