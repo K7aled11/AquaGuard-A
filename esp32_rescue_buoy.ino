@@ -25,7 +25,8 @@ constexpr int MOTOR_RIGHT_IN2 = 19;
 constexpr int BUZZER_PIN = 23;  // active buzzer
 constexpr int ALERT_LED_PIN = 2;
 
-constexpr float MIN_ALERT_CONFIDENCE = 0.60f;
+// Keep aligned with AQUAGUARD_DROWNING_MIN_CONFIDENCE on the laptop.
+constexpr float MIN_ALERT_CONFIDENCE = 0.30f;
 constexpr float X_DEADBAND = 0.08f;
 constexpr uint32_t PACKET_TIMEOUT_MS = 2500;
 constexpr uint32_t WIFI_RETRY_MS = 5000;
