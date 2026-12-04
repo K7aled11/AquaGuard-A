@@ -59,6 +59,18 @@ Settings: `--behavior-mode frame --behavior-image-size 1280 --drowning-min-confi
 
 The event excerpt produced its first DROWNING packet 5 seconds after the excerpt started (approximately 47.93 seconds in the source). The safe swimming video produced no DROWNING or SUBMERGED packets, but it did produce six `Potential Risk` observations. The rescue clips produced many packets; without reviewed event timing, those may be correct alerts, false alarms, or both. The filenames are not ground truth.
 
+### Threshold sweep on the same two clips
+
+| Drowning confidence | Continuous confirmation | Labeled event D / S | Safe `pool_test` D / S |
+| ---: | ---: | ---: | ---: |
+| 0.25 | 0.4 s | 4 / 5 | 0 / 0 |
+| **0.30 (default)** | **0.4 s** | **4 / 5** | **0 / 0** |
+| 0.35 | 0.4 s | 1 / 0 | 0 / 0 |
+| 0.40 | 0.4 s | 0 / 0 | 0 / 0 |
+| 0.25 | 0.6 s | 0 / 0 | 0 / 0 |
+
+The default is the highest tested confidence that still kept the event's four DROWNING packets, with the shortest confirmation that produced no confirmed packet in this one safe clip. Because the same single event was used to choose these settings, this is calibration evidence, not an independent validation result.
+
 ## Interpretation
 
 The full-frame mode changes the result on the single labeled event from 0/1 confirmed alerts to 1/1, with four repeated DROWNING packets during that event. This is meaningful progress for the software demo, but one positive interval and one manually reviewed safe-swimming clip are far too small to estimate general recall or false-alarm rate. No results here establish safe autonomous motor control. Keep the ESP32 at its default localhost destination unless conducting a supervised bench test.
