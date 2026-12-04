@@ -12,9 +12,17 @@ from typing import Union
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_VIDEO_PATH = PROJECT_ROOT / "datasets" / "pool_videos" / "normal" / "pool_test.mp4"
 VIDEO_PATH = Path(os.getenv("AQUAGUARD_VIDEO_PATH", str(DEFAULT_VIDEO_PATH)))
+DEFAULT_DEMO_VIDEO = PROJECT_ROOT / "samples" / "pool_demo.mp4"
+DEFAULT_SOURCE = os.getenv(
+    "AQUAGUARD_VIDEO_PATH",
+    str(DEFAULT_DEMO_VIDEO if DEFAULT_DEMO_VIDEO.is_file() else DEFAULT_VIDEO_PATH),
+)
 
-DEFAULT_MODEL_PATH = PROJECT_ROOT / "runs" / "detect" / "train-5" / "weights" / "best.pt"
+DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "aquaguard_behavior_n_video.pt"
+if not DEFAULT_MODEL_PATH.is_file():
+    DEFAULT_MODEL_PATH = PROJECT_ROOT / "runs" / "detect" / "train-5" / "weights" / "best.pt"
 MODEL_NAME = os.getenv("AQUAGUARD_MODEL", str(DEFAULT_MODEL_PATH))
+PERSON_DETECTOR_MODEL = os.getenv("AQUAGUARD_PERSON_MODEL", "yolo11s.pt")
 
 DROWNING_CLASS_ID = 0
 OUT_OF_WATER_CLASS_ID = 1
@@ -52,14 +60,24 @@ def _env_bool(name: str, default: bool) -> bool:
 CONFIDENCE_THRESHOLD = _env_float("AQUAGUARD_PERSON_CONF", 0.15, low=0.01, high=1.0)
 IOU_THRESHOLD = _env_float("AQUAGUARD_IOU", 0.50, low=0.01, high=1.0)
 IMAGE_SIZE = _env_int("AQUAGUARD_IMAGE_SIZE", 960, low=160, high=4096)
+BEHAVIOR_IMAGE_SIZE = _env_int("AQUAGUARD_BEHAVIOR_IMAGE_SIZE", 192, low=96, high=1024)
 RISK_DROWNING_MIN_CONFIDENCE = _env_float(
     "AQUAGUARD_DROWNING_MIN_CONFIDENCE", 0.72, low=0.01, high=1.0
 )
 
 TRACKER_CONFIG = os.getenv("AQUAGUARD_TRACKER", "botsort.yaml")
 DEVICE: Union[int, str]
-_device_env = os.getenv("AQUAGUARD_DEVICE", "0").strip()
-DEVICE = int(_device_env) if _device_env.isdigit() else _device_env
+_device_env = os.getenv("AQUAGUARD_DEVICE")
+if _device_env is None:
+    try:
+        import torch
+
+        DEVICE = 0 if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        DEVICE = "cpu"
+else:
+    _device_env = _device_env.strip()
+    DEVICE = int(_device_env) if _device_env.isdigit() else _device_env
 
 ESP32_IP = os.getenv("AQUAGUARD_ESP32_IP", "127.0.0.1")
 ESP32_PORT = _env_int("AQUAGUARD_ESP32_PORT", 5005, low=1, high=65535)

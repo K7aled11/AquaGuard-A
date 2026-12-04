@@ -21,7 +21,7 @@ class LatestFrameReader:
     intentionally skipped so latency stays bounded.
     """
 
-    def __init__(self, capture: CaptureLike, *, max_read_failures: int = 20) -> None:
+    def __init__(self, capture: CaptureLike, *, max_read_failures: int = 120) -> None:
         if max_read_failures < 1:
             raise ValueError("max_read_failures must be positive")
         self._capture = capture
@@ -42,6 +42,12 @@ class LatestFrameReader:
     def frames_skipped(self) -> int:
         with self._condition:
             return max(0, self._sequence - self._consumed_sequence)
+
+    @property
+    def stopped(self) -> bool:
+        """Whether the capture thread has ended after shutdown or read failures."""
+        with self._condition:
+            return self._stopped
 
     def read_latest(self, timeout: float = 2.0) -> Tuple[bool, Optional[np.ndarray]]:
         deadline = time.monotonic() + max(0.0, timeout)

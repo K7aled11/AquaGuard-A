@@ -1,0 +1,22 @@
+# Python runtime artifacts
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local datasets and training experiments
+datasets/
+roboflow_data/
+archive/
+final/
+runs/detect/*
+!runs/detect/train-5/
+runs/detect/train-5/*
+!runs/detect/train-5/weights/
+runs/detect/train-5/weights/*
+!runs/detect/train-5/weights/best.pt
+
+# Local run logs and generated reports
+outputs/*
+!outputs/drowning_test_tracked.mp4
+!outputs/drowning_test_tracks.csv
+!outputs/drowning_test_alerts.csv

@@ -7,12 +7,14 @@ from typing import Sequence, Union
 
 from aquaguard.tracking import run_tracking
 from config import (
+    BEHAVIOR_IMAGE_SIZE,
+    DEFAULT_SOURCE,
     DEVICE,
     MODEL_NAME,
+    PERSON_DETECTOR_MODEL,
     RISK_DROWNING_MIN_CONFIDENCE,
     SAVE_OUTPUT_VIDEO,
     SHOW_WINDOW,
-    VIDEO_PATH,
 )
 
 
@@ -30,9 +32,20 @@ def _device_value(value: str) -> Union[int, str]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run AquaGuard-AI on a video or live camera stream.")
-    parser.add_argument("--source", default=str(VIDEO_PATH), help="Video path, webcam index (0), or RTSP URL")
+    parser.add_argument("--source", default=DEFAULT_SOURCE, help="Video path, webcam index (0), or RTSP URL (default: bundled 5-second pool sample)")
     parser.add_argument("--model", default=MODEL_NAME, help="AquaGuard behavior detector weights")
+    parser.add_argument(
+        "--person-model",
+        default=PERSON_DETECTOR_MODEL,
+        help="Person detector weights (default: yolo11s.pt)",
+    )
     parser.add_argument("--device", default=str(DEVICE), help="CUDA index (0) or cpu")
+    parser.add_argument(
+        "--behavior-image-size",
+        type=int,
+        default=BEHAVIOR_IMAGE_SIZE,
+        help="Inference image size for behavior classification (default: 192)",
+    )
     parser.add_argument("--output-video", type=Path, help="Optional annotated video output path")
     parser.add_argument("--max-frames", type=int, help="Optional finite frame limit for a live-camera smoke test")
     parser.add_argument("--sample-fps", type=float, help="Sample recorded video at this FPS; ignored for live sources")
@@ -54,6 +67,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         output = run_tracking(
             video_path=source,
             model_name=args.model,
+            person_model_name=args.person_model,
+            behavior_image_size=args.behavior_image_size,
             show_window=SHOW_WINDOW and not args.no_window,
             save_output=SAVE_OUTPUT_VIDEO and not args.no_save,
             output_video_path=args.output_video,

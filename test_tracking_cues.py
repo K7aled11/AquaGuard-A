@@ -29,6 +29,21 @@ class _FakeCapture:
         pass
 
 
+class _DelayedCapture:
+    def __init__(self) -> None:
+        self.reads = 0
+
+    def read(self):
+        time.sleep(0.05)
+        self.reads += 1
+        if self.reads == 1:
+            return True, np.full((2, 2), 7, dtype=np.uint8)
+        return False, None
+
+    def release(self) -> None:
+        pass
+
+
 def test_background_flow_recovers_camera_translation() -> None:
     rng = np.random.default_rng(12)
     previous = rng.integers(0, 256, (240, 320), dtype=np.uint8)
@@ -86,12 +101,26 @@ def test_live_reader_returns_latest_frame_and_stops_cleanly() -> None:
     assert received and received[-1] == 4, received
 
 
+def test_live_reader_timeout_is_not_a_terminal_failure() -> None:
+    reader = LatestFrameReader(_DelayedCapture(), max_read_failures=20)
+    reader.start()
+    try:
+        ok, frame = reader.read_latest(timeout=0.005)
+        assert not ok and frame is None
+        assert not reader.stopped
+        ok, frame = reader.read_latest(timeout=0.5)
+        assert ok and frame is not None and int(frame[0, 0]) == 7
+    finally:
+        reader.stop()
+
+
 if __name__ == "__main__":
     tests = [
         test_background_flow_recovers_camera_translation,
         test_sustained_drowning_classifier_with_vertical_bobbing,
         test_pool_water_mask_distinguishes_blue_pool_from_deck,
         test_live_reader_returns_latest_frame_and_stops_cleanly,
+        test_live_reader_timeout_is_not_a_terminal_failure,
     ]
     failed = []
     for test in tests:

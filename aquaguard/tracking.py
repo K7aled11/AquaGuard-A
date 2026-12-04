@@ -16,6 +16,7 @@ from ultralytics import YOLO
 from aquaguard.frame_source import LatestFrameReader
 from risk_engine import Det, MonitorSettings, RiskMonitor
 from config import (
+    BEHAVIOR_IMAGE_SIZE,
     CONFIDENCE_THRESHOLD,
     DEVICE,
     DROWNING_CLASS_ID,
@@ -26,6 +27,7 @@ from config import (
     MODEL_NAME,
     OUT_OF_WATER_CLASS_ID,
     OUTPUT_DIR,
+    PERSON_DETECTOR_MODEL,
     RISK_DROWNING_MIN_CONFIDENCE,
     SAVE_OUTPUT_VIDEO,
     SHOW_WINDOW,
@@ -43,8 +45,6 @@ SUBMERSION_CONFIRM_SECONDS = 0.5
 SUBMERSION_LATCH_SECONDS = 3.5
 ESP32_RESEND_SECONDS = 1.0
 CAMERA_FLOW_MIN_POINTS = 8
-
-PERSON_DETECTOR_MODEL = "yolo11s.pt"
 
 CLASS_LABELS: Dict[int, str] = {
     DROWNING_CLASS_ID: "Drowning",
@@ -262,6 +262,8 @@ def _send_esp32_alert(
 def run_tracking(
     video_path: Union[Path, str, int] = VIDEO_PATH,
     model_name: str = MODEL_NAME,
+    person_model_name: str = PERSON_DETECTOR_MODEL,
+    behavior_image_size: int = BEHAVIOR_IMAGE_SIZE,
     show_window: bool = SHOW_WINDOW,
     save_output: bool = SAVE_OUTPUT_VIDEO,
     output_video_path: Optional[Union[Path, str]] = None,
@@ -276,6 +278,8 @@ def run_tracking(
         raise ValueError("sample_fps must be positive when provided")
     if not 0.0 < drowning_min_confidence <= 1.0:
         raise ValueError("drowning_min_confidence must be in (0, 1]")
+    if not 96 <= behavior_image_size <= 1024:
+        raise ValueError("behavior_image_size must be between 96 and 1024")
     if isinstance(video_path, int):
         capture_source: Union[str, int] = video_path
     else:
@@ -291,7 +295,7 @@ def run_tracking(
             capture_source = str(resolved)
 
     print("[1/4] Loading Hybrid Models (YOLO11s + AquaGuard Classifier)...")
-    person_model = YOLO(PERSON_DETECTOR_MODEL)
+    person_model = YOLO(person_model_name)
     behavior_model = YOLO(model_name)
 
     print("[2/4] Opening video stream...")
@@ -399,6 +403,9 @@ def run_tracking(
             else:
                 success, frame = capture.read()
             if not success:
+                if live_reader is not None and not live_reader.stopped:
+                    print("[WARN] No live frame received within 2 seconds; waiting for the stream...")
+                    continue
                 break
             if frame is None:
                 continue
@@ -461,7 +468,7 @@ def run_tracking(
                 crops = _extract_person_crops(frame, boxes, pad_ratio=0.45)
                 beh_results: List[Any] = list(behavior_model.predict(
                     source=crops,
-                    imgsz=192,
+                    imgsz=behavior_image_size,
                     conf=0.25,
                     device=device,
                     verbose=False,
