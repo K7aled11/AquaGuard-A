@@ -263,7 +263,7 @@ def _draw_dashboard(
     )
 
     if total_alerts > 0:
-        status_text = f"ALERT: {total_alerts} CONFIRMED DROWNING -> SENT TO ESP32"
+        status_text = f"ALERT: {total_alerts} CONFIRMED DROWNING -> UDP {ESP32_IP}:{ESP32_PORT}"
         status_color = (0, 255, 255)
     elif review_count > 0:
         status_text = f"REVIEW: {review_count} POTENTIAL RISKS - LIFEGUARD CHECK"
