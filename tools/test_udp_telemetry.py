@@ -35,8 +35,8 @@ def main() -> int:
         from aquaguard.tracking import _send_esp32_alert
 
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
-            _send_esp32_alert(sender, 907, 0.91, 0.2576, 0.3461)
-            _send_esp32_alert(sender, 907, 0.88, 0.2576, 0.3461, status="SUBMERGED")
+            _send_esp32_alert(sender, 907, 0.361, 0.2576, 0.3461)
+            _send_esp32_alert(sender, 907, 0.319, 0.2576, 0.3461, status="SUBMERGED")
         output, _ = listener.communicate(timeout=4)
         packets = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
         if len(packets) != 2:

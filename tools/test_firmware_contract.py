@@ -25,6 +25,11 @@ def main() -> int:
             f"ESP32 threshold {firmware_threshold} does not match PC default "
             f"{RISK_DROWNING_MIN_CONFIDENCE}"
         )
+    for confidence in (0.361, 0.319):
+        if confidence < firmware_threshold:
+            raise AssertionError(
+                f"Observed model confidence {confidence} would be rejected by the ESP32"
+            )
     for status in ("DROWNING", "SUBMERGED"):
         if f'"{status}"' not in source:
             raise AssertionError(f"ESP32 receiver does not handle {status}")
