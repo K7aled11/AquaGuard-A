@@ -23,6 +23,9 @@ if not DEFAULT_MODEL_PATH.is_file():
     DEFAULT_MODEL_PATH = PROJECT_ROOT / "runs" / "detect" / "train-5" / "weights" / "best.pt"
 MODEL_NAME = os.getenv("AQUAGUARD_MODEL", str(DEFAULT_MODEL_PATH))
 PERSON_DETECTOR_MODEL = os.getenv("AQUAGUARD_PERSON_MODEL", "yolo11s.pt")
+BEHAVIOR_INFERENCE_MODE = os.getenv("AQUAGUARD_BEHAVIOR_MODE", "frame").strip().lower()
+if BEHAVIOR_INFERENCE_MODE not in {"crop", "frame"}:
+    raise ValueError("AQUAGUARD_BEHAVIOR_MODE must be 'crop' or 'frame'")
 
 DROWNING_CLASS_ID = 0
 OUT_OF_WATER_CLASS_ID = 1
@@ -60,9 +63,12 @@ def _env_bool(name: str, default: bool) -> bool:
 CONFIDENCE_THRESHOLD = _env_float("AQUAGUARD_PERSON_CONF", 0.15, low=0.01, high=1.0)
 IOU_THRESHOLD = _env_float("AQUAGUARD_IOU", 0.50, low=0.01, high=1.0)
 IMAGE_SIZE = _env_int("AQUAGUARD_IMAGE_SIZE", 960, low=160, high=4096)
-BEHAVIOR_IMAGE_SIZE = _env_int("AQUAGUARD_BEHAVIOR_IMAGE_SIZE", 192, low=96, high=1024)
+BEHAVIOR_IMAGE_SIZE = _env_int("AQUAGUARD_BEHAVIOR_IMAGE_SIZE", 1280, low=96, high=1280)
 RISK_DROWNING_MIN_CONFIDENCE = _env_float(
-    "AQUAGUARD_DROWNING_MIN_CONFIDENCE", 0.72, low=0.01, high=1.0
+    "AQUAGUARD_DROWNING_MIN_CONFIDENCE", 0.30, low=0.01, high=1.0
+)
+DROWNING_CONFIRM_SECONDS = _env_float(
+    "AQUAGUARD_DROWNING_CONFIRM_SECONDS", 0.4, low=0.1, high=10.0
 )
 
 TRACKER_CONFIG = os.getenv("AQUAGUARD_TRACKER", "botsort.yaml")

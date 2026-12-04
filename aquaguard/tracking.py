@@ -17,7 +17,9 @@ from aquaguard.frame_source import LatestFrameReader
 from risk_engine import Det, MonitorSettings, RiskMonitor
 from config import (
     BEHAVIOR_IMAGE_SIZE,
+    BEHAVIOR_INFERENCE_MODE,
     CONFIDENCE_THRESHOLD,
+    DROWNING_CONFIRM_SECONDS,
     DEVICE,
     DROWNING_CLASS_ID,
     ESP32_IP,
@@ -39,7 +41,7 @@ from config import (
 
 # Active risk policy defaults. Validation is still limited by the available labels.
 RISK_WINDOW_SECONDS = 2.0
-RISK_CONFIRM_SECONDS = 2.0
+RISK_CONFIRM_SECONDS = DROWNING_CONFIRM_SECONDS
 FRAME_DROWN_CONF_MIN = RISK_DROWNING_MIN_CONFIDENCE
 SUBMERSION_CONFIRM_SECONDS = 0.5
 SUBMERSION_LATCH_SECONDS = 3.5
@@ -94,6 +96,48 @@ def _extract_person_crops(
         else:
             crops.append(frame[cy1:cy2, cx1:cx2])
     return crops
+
+
+def _associate_behavior_detections(
+    person_boxes: np.ndarray,
+    behavior_boxes: np.ndarray,
+    behavior_classes: np.ndarray,
+    behavior_confidences: np.ndarray,
+) -> List[Optional[Tuple[int, float]]]:
+    """Assign each full-frame behavior detection to its best overlapping person box."""
+    assignments: List[List[Tuple[int, float]]] = [[] for _ in range(len(person_boxes))]
+    if len(person_boxes) == 0 or len(behavior_boxes) == 0:
+        return [None] * len(person_boxes)
+
+    for behavior_box, class_id, confidence in zip(
+        behavior_boxes, behavior_classes, behavior_confidences
+    ):
+        bx1, by1, bx2, by2 = (float(value) for value in behavior_box[:4])
+        behavior_area = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+        if behavior_area <= 0:
+            continue
+        cx, cy = (bx1 + bx2) / 2.0, (by1 + by2) / 2.0
+        best_index: Optional[int] = None
+        best_score = -1.0
+        for index, person_box in enumerate(person_boxes):
+            px1, py1, px2, py2 = (float(value) for value in person_box[:4])
+            ix1, iy1 = max(bx1, px1), max(by1, py1)
+            ix2, iy2 = min(bx2, px2), min(by2, py2)
+            intersection = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+            person_area = max(0.0, px2 - px1) * max(0.0, py2 - py1)
+            union = behavior_area + person_area - intersection
+            iou = intersection / union if union > 0 else 0.0
+            coverage = intersection / behavior_area
+            center_inside = px1 <= cx <= px2 and py1 <= cy <= py2
+            if not center_inside and coverage < 0.5 and iou < 0.05:
+                continue
+            score = coverage + iou + (0.25 if center_inside else 0.0)
+            if score > best_score:
+                best_index, best_score = index, score
+        if best_index is not None:
+            assignments[best_index].append((int(class_id), float(confidence)))
+
+    return [max(items, key=lambda item: item[1]) if items else None for items in assignments]
 
 
 def _is_pool_water(frame: np.ndarray, cx: float, cy: float, radius: int = 28) -> bool:
@@ -264,6 +308,7 @@ def run_tracking(
     model_name: str = MODEL_NAME,
     person_model_name: str = PERSON_DETECTOR_MODEL,
     behavior_image_size: int = BEHAVIOR_IMAGE_SIZE,
+    behavior_mode: str = BEHAVIOR_INFERENCE_MODE,
     show_window: bool = SHOW_WINDOW,
     save_output: bool = SAVE_OUTPUT_VIDEO,
     output_video_path: Optional[Union[Path, str]] = None,
@@ -271,6 +316,7 @@ def run_tracking(
     max_frames: Optional[int] = None,
     sample_fps: Optional[float] = None,
     drowning_min_confidence: float = FRAME_DROWN_CONF_MIN,
+    drowning_confirm_seconds: float = RISK_CONFIRM_SECONDS,
 ) -> Optional[Path]:
     if max_frames is not None and max_frames < 1:
         raise ValueError("max_frames must be positive when provided")
@@ -278,8 +324,12 @@ def run_tracking(
         raise ValueError("sample_fps must be positive when provided")
     if not 0.0 < drowning_min_confidence <= 1.0:
         raise ValueError("drowning_min_confidence must be in (0, 1]")
-    if not 96 <= behavior_image_size <= 1024:
-        raise ValueError("behavior_image_size must be between 96 and 1024")
+    if not 0.1 <= drowning_confirm_seconds <= 10.0:
+        raise ValueError("drowning_confirm_seconds must be between 0.1 and 10")
+    if not 96 <= behavior_image_size <= 1280:
+        raise ValueError("behavior_image_size must be between 96 and 1280")
+    if behavior_mode not in {"crop", "frame"}:
+        raise ValueError("behavior_mode must be 'crop' or 'frame'")
     if isinstance(video_path, int):
         capture_source: Union[str, int] = video_path
     else:
@@ -342,7 +392,7 @@ def run_tracking(
         width,
         height,
         MonitorSettings(
-            drowning_confirm_seconds=RISK_CONFIRM_SECONDS,
+            drowning_confirm_seconds=drowning_confirm_seconds,
             drowning_min_confidence=drowning_min_confidence,
             submersion_confirm_seconds=SUBMERSION_CONFIRM_SECONDS,
             submersion_latch_seconds=SUBMERSION_LATCH_SECONDS,
@@ -464,17 +514,38 @@ def run_tracking(
 
             detections: List[Det] = []
             render_data: List[Tuple[np.ndarray, int, float, float]] = []
-            if len(boxes) > 0:
+            crop_results: List[Any] = []
+            frame_assignments: List[Optional[Tuple[int, float]]] = []
+            if len(boxes) > 0 and behavior_mode == "crop":
                 crops = _extract_person_crops(frame, boxes, pad_ratio=0.45)
-                beh_results: List[Any] = list(behavior_model.predict(
+                crop_results = list(behavior_model.predict(
                     source=crops,
                     imgsz=behavior_image_size,
                     conf=0.25,
                     device=device,
                     verbose=False,
                 ))
+            elif len(boxes) > 0:
+                frame_results = list(behavior_model.predict(
+                    source=frame,
+                    imgsz=behavior_image_size,
+                    conf=0.25,
+                    device=device,
+                    verbose=False,
+                ))
+                behavior_boxes = np.empty((0, 4), dtype=np.float32)
+                behavior_classes = np.empty((0,), dtype=np.int32)
+                behavior_confidences = np.empty((0,), dtype=np.float32)
+                if frame_results and frame_results[0].boxes is not None and len(frame_results[0].boxes):
+                    behavior_boxes = np.asarray(frame_results[0].boxes.xyxy.cpu())
+                    behavior_classes = np.asarray(frame_results[0].boxes.cls.cpu()).astype(np.int32)
+                    behavior_confidences = np.asarray(frame_results[0].boxes.conf.cpu())
+                frame_assignments = _associate_behavior_detections(
+                    boxes, behavior_boxes, behavior_classes, behavior_confidences
+                )
 
-                for box, p_conf, raw_tid, beh_res in zip(boxes, person_confs, ids, beh_results):
+            if len(boxes) > 0:
+                for person_index, (box, p_conf, raw_tid) in enumerate(zip(boxes, person_confs, ids)):
                     tid = int(raw_tid)
                     x1, y1, x2, y2 = float(box[0]), float(box[1]), float(box[2]), float(box[3])
                     cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
@@ -486,13 +557,18 @@ def run_tracking(
 
                     raw_cls_id = SWIMMING_CLASS_ID
                     raw_conf = float(p_conf)
-                    beh_boxes = beh_res.boxes
-                    if beh_boxes is not None and len(beh_boxes) > 0:
-                        confs_arr = np.asarray(beh_boxes.conf.cpu())  # type: ignore[union-attr]
-                        cls_arr = np.asarray(beh_boxes.cls.cpu())    # type: ignore[union-attr]
-                        best_idx = int(np.argmax(confs_arr))
-                        raw_cls_id = int(cls_arr[best_idx])
-                        raw_conf = float(confs_arr[best_idx])
+                    if behavior_mode == "crop":
+                        beh_boxes = crop_results[person_index].boxes
+                        if beh_boxes is not None and len(beh_boxes) > 0:
+                            confs_arr = np.asarray(beh_boxes.conf.cpu())  # type: ignore[union-attr]
+                            cls_arr = np.asarray(beh_boxes.cls.cpu())    # type: ignore[union-attr]
+                            best_idx = int(np.argmax(confs_arr))
+                            raw_cls_id = int(cls_arr[best_idx])
+                            raw_conf = float(confs_arr[best_idx])
+                    else:
+                        assignment = frame_assignments[person_index]
+                        if assignment is not None:
+                            raw_cls_id, raw_conf = assignment
 
                     in_water = _is_pool_water(frame, cx, cy)
                     if raw_cls_id == DROWNING_CLASS_ID and not in_water:

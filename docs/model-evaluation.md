@@ -1,56 +1,66 @@
-# AquaGuard AI — Model and Video Evaluation
+# AquaGuard AI — Model and Pipeline Evaluation
 
-Updated: 2026-12-04. Detailed pre-hardware status: **docs/software-milestone-pre-hardware.md**.
+Updated: 2026-12-04. The pipeline runs on the laptop; the ESP32 receives UDP motor commands only when explicitly configured.
 
-## Detector checkpoint comparison
+## Detector checkpoint metrics
 
-Weights were evaluated with the same data splits. The default remains train-5 because the fine-tuned checkpoint loses performance on the existing image test.
+Both checkpoints use the same image and held-out video splits. `train-5` is the original baseline; `aquaguard_behavior_n_video.pt` is the bundled YOLO11n video fine-tune.
 
 | Model | Test set | Precision | Recall | mAP@50 | mAP@50–95 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| train-5 (default) | Roboflow image test, 747 images | 85.99% | 76.33% | 84.03% | 49.31% |
-| Lifeguard fine-tune, 20 epochs | Roboflow image test, 747 images | 81.90% | 73.70% | 81.30% | 45.00% |
-| train-5 (default) | held-out video frames, 1,190 frames | 15.23% | 61.66% | 5.69% | 1.94% |
-| Lifeguard fine-tune, 20 epochs | held-out video frames, 1,190 frames | 21.30% | 61.90% | 18.50% | 6.91% |
+| train-5 baseline | Roboflow image test, 747 images | 85.99% | 76.33% | 84.03% | 49.31% |
+| bundled fine-tune | Roboflow image test, 747 images | 81.90% | 73.70% | 81.30% | 45.00% |
+| train-5 baseline | Held-out video frames, 1,190 frames | 15.23% | 61.66% | 5.69% | 1.94% |
+| bundled fine-tune | Held-out video frames, 1,190 frames | 21.30% | 61.90% | 18.50% | 6.91% |
 
-For the held-out video, Drowning-class mAP@50 increased from 7.44% to 30.30% with the fine-tuned model; its Drowning-class recall was 36.1%. The held-out set comes from one source video. These bounding-box scores do not measure the temporal alert system.
+On the held-out video, Drowning-class mAP@50 increased from 7.44% to 30.30%; Drowning-class recall was 36.1%. The test set comes from one source video. These are frame-level bounding-box metrics, not full-system event accuracy.
 
-## Full pipeline benchmark
+## Why inference mode changed
 
-Both models were run through the same current tracker and risk logic on the same 13 source clips at 5 processed FPS. All 13 clips completed for each weight. The 13,572 processed frames and 52,512 track observations are identical because person detection and tracking use the same YOLO person detector. Candidate = Lifeguard fine-tune; train-5 = current default. R counts Potential Risk rows; D/S count emitted DROWNING/SUBMERGED UDP packets.
+The previous pipeline ran a behavior detector on enlarged person crops (`crop` mode). On the one labeled source event, that path produced no Drowning rows and no confirmed alert. A probe on 119 held-out image crops found Drowning detections in 26 full-frame inferences but none after person-crop inference. This pointed to a mismatch between the detector's training inputs and its runtime crops.
 
-| Source clip | Frames | Candidate R/D/S | train-5 R/D/S |
-| --- | ---: | ---: | ---: |
-| pool_test.mp4 | 144 | 18 / 0 / 0 | 190 / 0 / 0 |
-| drowning_test.mp4 | 225 | 0 / 0 / 0 | 0 / 0 / 0 |
-| commons_pool_2019_360p.mov | 252 | 0 / 0 / 0 | 0 / 0 / 0 |
-| vm1SOtbe-JE.mp4 | 354 | 0 / 0 / 0 | 67 / 0 / 0 |
-| lvS0S6X3_xc.mp4 | 376 | 0 / 0 / 0 | 25 / 2 / 0 |
-| wavepool_lifeguard_rescue_3.mp4 | 524 | 0 / 0 / 0 | 94 / 0 / 0 |
-| real_drowning_pool_segment.mp4 | 600 | 0 / 0 / 0 | 11 / 0 / 0 |
-| PuAfTA2wf7o.mp4 | 644 | 18 / 0 / 0 | 276 / 2 / 0 |
-| real_drowning.mp4 | 1,508 | 1 / 0 / 0 | 17 / 0 / 0 |
-| 9uJazpj9xPw.mp4 | 2,534 | 2 / 0 / 0 | 651 / 30 / 10 |
-| pool_rescue_training.mp4 | 6,022 | 0 / 0 / 0 | 19 / 0 / 0 |
-| commons_crowd_stress_test.mp4 | 137 | 0 / 0 / 0 | 0 / 0 / 0 |
-| commons_pool_2019_test.mp4 | 252 | 0 / 0 / 0 | 0 / 0 / 0 |
+The current experimental default detects behavior on the full frame at 1280 pixels and associates each behavior box with the best overlapping person track. It uses Drowning confidence 0.30 and requires 0.4 seconds of evidence. The mode, image size, confidence and confirmation duration can be changed from the CLI. These settings were selected to reproduce the one labeled event, not calibrated across pools.
 
-The fine-tuned model emitted no confirmed alerts on this benchmark. The default model emitted 34 DROWNING and 10 SUBMERGED UDP packets across three clips. These are repeated packets during sustained alerts, not 44 unique events. There are insufficient event labels to decide whether every alert was a true or false alarm.
+## Full-pipeline runs
 
-## Labeled event and threshold check
+All runs below used the bundled fine-tuned model, the same YOLO11s person detector, and a 5 FPS sample rate. `R` is the number of `Potential Risk` track rows; `D` and `S` are UDP packet counts, not unique events.
 
-The available CVAT XML marks a drowning segment in 9uJazpj9xPw.mp4 from 42.93s to 82.60s. Neither weight produced a confirmed alert within that labeled event: measured event recall is 0/1 for both models on the only explicit video event available. The default model's 40 alert packets in that source occur at later times, including 124s, 205s and 355–500s; those periods lack independent event labels.
+### Earlier crop-mode benchmark
 
-The manually reviewed safe pool_test.mp4 produced zero confirmed alerts at the default confidence threshold 0.72 for both models. A calibration trial with the fine-tuned model at confidence 0.30 produced zero confirmed alerts on the labeled positive segment, while safe pool_test.mp4 produced 20 confirmed observations and four DROWNING UDP packets. Lowering the confidence threshold therefore did not recover the labeled event and introduced clear false alarms on the safe clip.
+| Source clip | Processed frames | R / D / S |
+| --- | ---: | ---: |
+| pool_test.mp4 | 144 | 18 / 0 / 0 |
+| drowning_test.mp4 | 225 | 0 / 0 / 0 |
+| commons_pool_2019_360p.mov | 252 | 0 / 0 / 0 |
+| vm1SOtbe-JE.mp4 | 354 | 0 / 0 / 0 |
+| lvS0S6X3_xc.mp4 | 376 | 0 / 0 / 0 |
+| wavepool_lifeguard_rescue_3.mp4 | 524 | 0 / 0 / 0 |
+| real_drowning_pool_segment.mp4 | 600 | 0 / 0 / 0 |
+| PuAfTA2wf7o.mp4 | 644 | 18 / 0 / 0 |
+| 9uJazpj9xPw.mp4 | 2,534 | 2 / 0 / 0 |
+| real_drowning.mp4 | 1,508 | 1 / 0 / 0 |
+| pool_rescue_training.mp4 | 6,022 | 0 / 0 / 0 |
 
-Two train-5 alerts in lvS0S6X3_xc.mp4 occurred at 33.2s and 34.2s, outside its annotated drowning interval ending at 25s. The reviewed frame shows a crowded wave pool with people on floats and no visible emergency. These are likely false alerts, but events outside the annotated interval have not been fully adjudicated. The review montage is outputs/benchmark_train5_alert_review.jpg.
+This crop-mode run did not emit any confirmed alert on the only labeled drowning event.
 
-## Conclusion
+### Current experimental full-frame settings
 
-The fine-tuned model improves the held-out video detection metric but remains unsuitable for confirmed drowning alerts; the default model emits alerts without catching the sole explicitly labeled event. Neither checkpoint has validated drowning recall or false-alarm rate across pool conditions. The system remains a software prototype that requires a larger, independently labeled event set and human review before any safety use.
+Settings: `--behavior-mode frame --behavior-image-size 1280 --drowning-min-confidence 0.30 --drowning-confirm-seconds 0.4`.
 
-CSV outputs:
+| Clip | Processed frames | R / D / S | Ground-truth status |
+| --- | ---: | ---: | --- |
+| Labeled event excerpt, 42.93–82.60 s | 199 | 7 / 4 / 5 | One explicitly labeled drowning interval |
+| pool_test.mp4 | 144 | 6 / 0 / 0 | Manually reviewed safe-swimming video |
+| commons_pool_2019_360p.mov | 252 | 0 / 0 / 0 | Empty pool in sampled frames; not a swimmer negative test |
+| drowning_test.mp4 | 225 | 0 / 0 / 0 | No independent event labels |
+| real_drowning_pool_segment.mp4 | 600 | 20 / 13 / 0 | No independent event labels |
+| real_drowning.mp4 | 1,508 | 24 / 17 / 1 | No independent event labels |
+| wavepool_lifeguard_rescue_3.mp4 | 524 | 169 / 88 / 27 | No independent event labels |
 
-- outputs/workspace_video_benchmark.csv — fine-tuned candidate
-- outputs/workspace_video_benchmark_train5.csv — default train-5 checkpoint
-- Per-video tracks and alerts: outputs/ and outputs/benchmark_train5/
+The event excerpt produced its first DROWNING packet 5 seconds after the excerpt started (approximately 47.93 seconds in the source). The safe swimming video produced no DROWNING or SUBMERGED packets, but it did produce six `Potential Risk` observations. The rescue clips produced many packets; without reviewed event timing, those may be correct alerts, false alarms, or both. The filenames are not ground truth.
+
+## Interpretation
+
+The full-frame mode changes the result on the single labeled event from 0/1 confirmed alerts to 1/1, with four repeated DROWNING packets during that event. This is meaningful progress for the software demo, but one positive interval and one manually reviewed safe-swimming clip are far too small to estimate general recall or false-alarm rate. No results here establish safe autonomous motor control. Keep the ESP32 at its default localhost destination unless conducting a supervised bench test.
+
+More independently labeled pool videos are required, especially safe swimming, submersion, rescues, different camera angles, and hard negatives. Preserve source-video separation in train/validation/test splits and review each emitted alert before tuning the time threshold further.

@@ -7,9 +7,11 @@ from typing import Sequence, Union
 
 from aquaguard.tracking import run_tracking
 from config import (
+    BEHAVIOR_INFERENCE_MODE,
     BEHAVIOR_IMAGE_SIZE,
     DEFAULT_SOURCE,
     DEVICE,
+    DROWNING_CONFIRM_SECONDS,
     MODEL_NAME,
     PERSON_DETECTOR_MODEL,
     RISK_DROWNING_MIN_CONFIDENCE,
@@ -44,7 +46,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--behavior-image-size",
         type=int,
         default=BEHAVIOR_IMAGE_SIZE,
-        help="Inference image size for behavior classification (default: 192)",
+        help=f"Inference image size for behavior detection (default: {BEHAVIOR_IMAGE_SIZE})",
+    )
+    parser.add_argument(
+        "--behavior-mode",
+        choices=("crop", "frame"),
+        default=BEHAVIOR_INFERENCE_MODE,
+        help=f"Behavior inference mode (default: {BEHAVIOR_INFERENCE_MODE})",
     )
     parser.add_argument("--output-video", type=Path, help="Optional annotated video output path")
     parser.add_argument("--max-frames", type=int, help="Optional finite frame limit for a live-camera smoke test")
@@ -53,7 +61,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--drowning-min-confidence",
         type=float,
         default=RISK_DROWNING_MIN_CONFIDENCE,
-        help="Minimum classifier confidence required for a drowning vote (default: 0.72)",
+        help=f"Minimum classifier confidence required for a drowning vote (default: {RISK_DROWNING_MIN_CONFIDENCE:.2f})",
+    )
+    parser.add_argument(
+        "--drowning-confirm-seconds",
+        type=float,
+        default=DROWNING_CONFIRM_SECONDS,
+        help=f"Continuous evidence required before a drowning alert (default: {DROWNING_CONFIRM_SECONDS:g} seconds)",
     )
     parser.add_argument("--no-window", action="store_true", help="Run without an OpenCV display window")
     parser.add_argument("--no-save", action="store_true", help="Do not save an annotated video")
@@ -69,6 +83,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             model_name=args.model,
             person_model_name=args.person_model,
             behavior_image_size=args.behavior_image_size,
+            behavior_mode=args.behavior_mode,
             show_window=SHOW_WINDOW and not args.no_window,
             save_output=SAVE_OUTPUT_VIDEO and not args.no_save,
             output_video_path=args.output_video,
@@ -76,6 +91,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_frames=args.max_frames,
             sample_fps=args.sample_fps,
             drowning_min_confidence=args.drowning_min_confidence,
+            drowning_confirm_seconds=args.drowning_confirm_seconds,
         )
     except (FileNotFoundError, RuntimeError, ValueError) as exc:
         print(f"[AquaGuard error] {exc}")

@@ -7,7 +7,11 @@ import time
 import cv2
 import numpy as np
 
-from aquaguard.tracking import _estimate_camera_translation, _is_pool_water
+from aquaguard.tracking import (
+    _associate_behavior_detections,
+    _estimate_camera_translation,
+    _is_pool_water,
+)
 from aquaguard.frame_source import LatestFrameReader
 from aquaguard.risk_monitor import Det, MonitorSettings, RiskMonitor, posture_instability
 
@@ -42,6 +46,33 @@ class _DelayedCapture:
 
     def release(self) -> None:
         pass
+
+
+def test_frame_behavior_detections_match_the_best_person_box() -> None:
+    person_boxes = np.asarray([[0, 0, 20, 20], [24, 0, 44, 20]], dtype=np.float32)
+    behavior_boxes = np.asarray([[4, 4, 16, 16], [28, 4, 40, 16]], dtype=np.float32)
+    classes = np.asarray([0, 2], dtype=np.int32)
+    confidences = np.asarray([0.81, 0.92], dtype=np.float32)
+
+    matched = _associate_behavior_detections(
+        person_boxes, behavior_boxes, classes, confidences
+    )
+
+    assert matched == [(0, float(confidences[0])), (2, float(confidences[1]))]
+
+
+def test_frame_behavior_detections_ignore_boxes_far_from_people() -> None:
+    person_boxes = np.asarray([[0, 0, 20, 20]], dtype=np.float32)
+    behavior_boxes = np.asarray([[100, 100, 120, 120]], dtype=np.float32)
+
+    matched = _associate_behavior_detections(
+        person_boxes,
+        behavior_boxes,
+        np.asarray([0], dtype=np.int32),
+        np.asarray([0.99], dtype=np.float32),
+    )
+
+    assert matched == [None]
 
 
 def test_background_flow_recovers_camera_translation() -> None:
@@ -116,6 +147,8 @@ def test_live_reader_timeout_is_not_a_terminal_failure() -> None:
 
 if __name__ == "__main__":
     tests = [
+        test_frame_behavior_detections_match_the_best_person_box,
+        test_frame_behavior_detections_ignore_boxes_far_from_people,
         test_background_flow_recovers_camera_translation,
         test_sustained_drowning_classifier_with_vertical_bobbing,
         test_pool_water_mask_distinguishes_blue_pool_from_deck,
