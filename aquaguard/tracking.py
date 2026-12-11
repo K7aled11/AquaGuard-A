@@ -338,7 +338,7 @@ def _poll_esp32_ack(sock: socket.socket) -> Optional[str]:
             reply = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             continue
-        if reply.get("ack") is True:
+        if isinstance(reply, dict) and reply.get("ack") is True:
             latest = f"ACK {sender[0]} {reply.get('status', '')}/{reply.get('command', '')}"
     return latest
 
@@ -432,7 +432,7 @@ def run_tracking(
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     udp_sock.bind(("0.0.0.0", 0))
     udp_sock.setblocking(False)
-    udp_status = "READY (broadcast; receiver delivery unverified)" if ESP32_BROADCAST else "READY (unicast; receiver delivery unverified)"
+    udp_status = "READY BROADCAST" if ESP32_BROADCAST else "READY UNICAST"
     udp_ack_deadline: Optional[float] = None
     risk_monitor = RiskMonitor(
         width,
@@ -666,7 +666,7 @@ def run_tracking(
                         event.y_norm,
                         status=event.kind,
                     )
-                    udp_status = f"WAITING ACK {event.kind}" if sent else f"SEND ERROR {event.kind}"
+                    udp_status = "WAITING ACK" if sent else "SEND ERROR"
                     udp_ack_deadline = time.monotonic() + 1.0 if sent else None
                     alerts_writer.writerow(
                         [current_source_frame + 1, round(now, 3), event.tid, event.kind,
@@ -678,7 +678,7 @@ def run_tracking(
                 udp_status = ack_status
                 udp_ack_deadline = None
             elif udp_ack_deadline is not None and time.monotonic() >= udp_ack_deadline:
-                udp_status = "ACK TIMEOUT (check hotspot/firewall/ESP32)"
+                udp_status = "ACK TIMEOUT"
                 udp_ack_deadline = None
 
             for (box, tid, x_norm, y_norm), status in zip(
