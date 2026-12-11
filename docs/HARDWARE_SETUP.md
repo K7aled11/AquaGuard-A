@@ -2,7 +2,7 @@
 
 ## Network
 
-1. Copy `secrets.h.example` to `secrets.h` beside `esp32_rescue_buoy.ino` and set the event hotspot SSID/password. `secrets.h` is Git-ignored.
+1. Open the sketch folder `firmware/esp32_rescue_buoy` in Arduino IDE. Copy its `secrets.h.example` to `secrets.h` in that same folder and set the event hotspot SSID/password. `secrets.h` is Git-ignored.
 2. Put the laptop and ESP32-CAM on the same 2.4 GHz Wi-Fi/hotspot. The firmware prints the ESP32 IP, subnet mask, gateway, and UDP port 5005 to Serial Monitor at 115200 baud.
 3. The laptop sends to `255.255.255.255:5005` by default and waits asynchronously for an ACK. No ESP32 IP needs to be entered when changing hotspots. Windows Firewall must allow the Python app's private-network UDP traffic. If that hotspot filters broadcast, set `AQUAGUARD_ESP32_IP` to the hotspot's directed broadcast address for that session.
 4. The video overlay reports UDP ready, waiting for ACK, acknowledged device IP, or send/receive error. A UDP `sendto()` alone is not proof of delivery; an `ACK` is sent by the ESP32 after parsing and applying a command.

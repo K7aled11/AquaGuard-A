@@ -12,7 +12,9 @@ from config import RISK_DROWNING_MIN_CONFIDENCE  # noqa: E402
 
 
 def main() -> int:
-    source = (ROOT / "esp32_rescue_buoy.ino").read_text(encoding="utf-8")
+    source = (
+        ROOT / "firmware" / "esp32_rescue_buoy" / "esp32_rescue_buoy.ino"
+    ).read_text(encoding="utf-8")
     match = re.search(
         r"constexpr\s+float\s+MIN_ALERT_CONFIDENCE\s*=\s*([0-9.]+)f\s*;",
         source,
