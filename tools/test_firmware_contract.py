@@ -30,14 +30,34 @@ def main() -> int:
             raise AssertionError(
                 f"Observed model confidence {confidence} would be rejected by the ESP32"
             )
-    for status in ("DROWNING", "SUBMERGED"):
+    for status in (
+        "CONFIRMED_DROWNING",
+        "CONFIRMED_SUBMERGED",
+        "DROWNING",
+        "SUBMERGED",
+        "TEST",
+    ):
         if f'"{status}"' not in source:
             raise AssertionError(f"ESP32 receiver does not handle {status}")
-    if "PACKET_TIMEOUT_MS" not in source or "stopMotors();" not in source:
-        raise AssertionError("ESP32 motor stop timeout is missing")
+    if "PACKET_TIMEOUT_MS" not in source or "stopPumps();" not in source:
+        raise AssertionError("ESP32 pump stop timeout is missing")
+    for forbidden in ("MOTOR_LEFT_IN1", "MOTOR_RIGHT_IN2", "driveBackward(", "turnBack("):
+        if forbidden in source:
+            raise AssertionError(f"Reverse-drive implementation found: {forbidden}")
+    for pin in (
+        "PUMP_LEFT_ENABLE_PIN = 13",
+        "PUMP_RIGHT_ENABLE_PIN = 14",
+        "FLASH_LED_PIN = 4",
+    ):
+        if pin not in source:
+            raise AssertionError(f"Expected AI Thinker board mapping is missing: {pin}")
+    if "drowningFlashActive = drowning && confidence >= MIN_ALERT_CONFIDENCE" not in source:
+        raise AssertionError("GPIO4 flash is not gated by a confirmed drowning packet")
+    if "sendAck(status, command)" not in source or "sendAck(\"TEST\", command)" not in source:
+        raise AssertionError("Firmware UDP acknowledgement is missing")
     print(
-        "PASS ESP32 accepts the PC default alert threshold "
-        f"({firmware_threshold:.2f}) and keeps the packet timeout stop"
+        "PASS ESP32 accepts confirmed PC alerts, the TEST command, the PC default "
+        f"threshold ({firmware_threshold:.2f}), and keeps the packet timeout stop"
     )
     return 0
 

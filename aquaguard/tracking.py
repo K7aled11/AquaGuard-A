@@ -22,6 +22,7 @@ from config import (
     DROWNING_CONFIRM_SECONDS,
     DEVICE,
     DROWNING_CLASS_ID,
+    ESP32_BROADCAST,
     ESP32_IP,
     ESP32_PORT,
     IMAGE_SIZE,
@@ -234,13 +235,14 @@ def _draw_dashboard(
     active_alerts: int,
     submerged_alerts: int,
     elapsed: float,
+    udp_status: str,
 ) -> None:
     fps = frame_number / elapsed if elapsed > 0 else 0.0
     total_alerts = active_alerts + submerged_alerts
     review_count = counts["Potential Risk"]
     bg_color = (20, 20, 165) if total_alerts > 0 else (20, 110, 165) if review_count else (20, 20, 20)
 
-    cv2.rectangle(frame, (10, 10), (615, 118), bg_color, thickness=-1)
+    cv2.rectangle(frame, (10, 10), (700, 150), bg_color, thickness=-1)
     cv2.putText(
         frame,
         "AquaGuard-AI | Spatio-Temporal Pool Safety Monitor",
@@ -254,7 +256,7 @@ def _draw_dashboard(
     cv2.putText(
         frame,
         f"Swim: {counts['Swimming']} | Review: {counts['Potential Risk']} | Confirmed: {counts['Drowning']} | Out: {counts['Out of Water']} | Missing: {submerged_alerts}",
-        (22, 66),
+        (22, 64),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.43,
         (255, 255, 255),
@@ -263,7 +265,7 @@ def _draw_dashboard(
     )
 
     if total_alerts > 0:
-        status_text = f"ALERT: {total_alerts} CONFIRMED DROWNING -> UDP {ESP32_IP}:{ESP32_PORT}"
+        status_text = f"ALERT: {total_alerts} CONFIRMED -> UDP {udp_status}"
         status_color = (0, 255, 255)
     elif review_count > 0:
         status_text = f"REVIEW: {review_count} POTENTIAL RISKS - LIFEGUARD CHECK"
@@ -275,11 +277,21 @@ def _draw_dashboard(
     cv2.putText(
         frame,
         status_text,
-        (22, 96),
+        (22, 94),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.50,
+        0.43,
         status_color,
         2 if total_alerts > 0 or review_count > 0 else 1,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        frame,
+        f"UDP {ESP32_IP}:{ESP32_PORT} | {udp_status}",
+        (22, 126),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.43,
+        (255, 255, 255),
+        1,
         cv2.LINE_AA,
     )
 
@@ -291,16 +303,44 @@ def _send_esp32_alert(
     x_norm: float,
     y_norm: float,
     status: str = "DROWNING",
-) -> None:
+) -> bool:
+    wire_status = {
+        "DROWNING": "CONFIRMED_DROWNING",
+        "SUBMERGED": "CONFIRMED_SUBMERGED",
+    }.get(status, status)
     payload = {
-        "status": status,
+        "status": wire_status,
         "track_id": track_id,
         "confidence": round(confidence, 3),
         "x_norm": round(x_norm, 4),
         "y_norm": round(y_norm, 4),
         "timestamp": round(time.time(), 2),
     }
-    sock.sendto(json.dumps(payload).encode("utf-8"), (ESP32_IP, ESP32_PORT))
+    try:
+        sent = sock.sendto(json.dumps(payload).encode("utf-8"), (ESP32_IP, ESP32_PORT))
+    except OSError as exc:
+        print(f"[UDP ERROR] {wire_status} -> {ESP32_IP}:{ESP32_PORT}: {exc}")
+        return False
+    print(f"[UDP SENT {sent} bytes; receiver not acknowledged] {payload}")
+    return True
+
+
+def _poll_esp32_ack(sock: socket.socket) -> Optional[str]:
+    latest: Optional[str] = None
+    while True:
+        try:
+            raw, sender = sock.recvfrom(512)
+        except BlockingIOError:
+            break
+        except OSError as exc:
+            return f"ACK RECEIVE ERROR: {exc}"
+        try:
+            reply = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if reply.get("ack") is True:
+            latest = f"ACK {sender[0]} {reply.get('status', '')}/{reply.get('command', '')}"
+    return latest
 
 
 def run_tracking(
@@ -388,6 +428,12 @@ def run_tracking(
     output_path: Optional[Path] = None
     live_reader: Optional[LatestFrameReader] = None
     udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    if ESP32_BROADCAST:
+        udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    udp_sock.bind(("0.0.0.0", 0))
+    udp_sock.setblocking(False)
+    udp_status = "READY (broadcast; receiver delivery unverified)" if ESP32_BROADCAST else "READY (unicast; receiver delivery unverified)"
+    udp_ack_deadline: Optional[float] = None
     risk_monitor = RiskMonitor(
         width,
         height,
@@ -441,7 +487,8 @@ def run_tracking(
             cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
 
         print("[3/4] Running Spatio-Temporal Detection...")
-        print(f"Streaming ESP32 JSON packets to {ESP32_IP}:{ESP32_PORT}")
+        target_mode = "broadcast discovery" if ESP32_BROADCAST else "configured unicast"
+        print(f"Streaming ESP32 JSON packets to {ESP32_IP}:{ESP32_PORT} ({target_mode}; ACK enabled)")
 
         frame_number = 0
         source_frame_number = 0
@@ -611,7 +658,7 @@ def run_tracking(
                         cv2.LINE_AA,
                     )
                 if event.send:
-                    _send_esp32_alert(
+                    sent = _send_esp32_alert(
                         udp_sock,
                         event.tid,
                         event.confidence,
@@ -619,10 +666,20 @@ def run_tracking(
                         event.y_norm,
                         status=event.kind,
                     )
+                    udp_status = f"WAITING ACK {event.kind}" if sent else f"SEND ERROR {event.kind}"
+                    udp_ack_deadline = time.monotonic() + 1.0 if sent else None
                     alerts_writer.writerow(
                         [current_source_frame + 1, round(now, 3), event.tid, event.kind,
                          round(event.confidence, 3), round(event.x_norm, 4), round(event.y_norm, 4)]
                     )
+
+            ack_status = _poll_esp32_ack(udp_sock)
+            if ack_status:
+                udp_status = ack_status
+                udp_ack_deadline = None
+            elif udp_ack_deadline is not None and time.monotonic() >= udp_ack_deadline:
+                udp_status = "ACK TIMEOUT (check hotspot/firewall/ESP32)"
+                udp_ack_deadline = None
 
             for (box, tid, x_norm, y_norm), status in zip(
                 render_data, risk_result.statuses
@@ -691,7 +748,7 @@ def run_tracking(
 
             frame_number += 1
             elapsed = time.perf_counter() - start_time
-            _draw_dashboard(annotated, frame_number, counts, active_alerts, submerged_alerts, elapsed)
+            _draw_dashboard(annotated, frame_number, counts, active_alerts, submerged_alerts, elapsed, udp_status)
 
             if writer is not None:
                 writer.write(annotated)

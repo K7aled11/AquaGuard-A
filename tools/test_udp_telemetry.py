@@ -41,7 +41,9 @@ def main() -> int:
         packets = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
         if len(packets) != 2:
             raise AssertionError(f"Listener printed no JSON record:\n{output}")
-        for record, expected_status in zip(packets, ("DROWNING", "SUBMERGED")):
+        for record, expected_status in zip(
+            packets, ("CONFIRMED_DROWNING", "CONFIRMED_SUBMERGED")
+        ):
             payload = record.get("payload")
             if not isinstance(payload, dict) or set(payload) != EXPECTED:
                 raise AssertionError(f"Unexpected JSON schema: {payload!r}")
@@ -51,7 +53,7 @@ def main() -> int:
                 raise AssertionError(f"Numeric fields have wrong types: {payload!r}")
             if not 0.0 <= payload["confidence"] <= 1.0 or not 0.0 <= payload["x_norm"] <= 1.0 or not 0.0 <= payload["y_norm"] <= 1.0:
                 raise AssertionError(f"Normalized values are outside [0, 1]: {payload!r}")
-        print("PASS PC UDP emitter -> udp_listener.py (DROWNING + SUBMERGED)")
+        print("PASS PC UDP emitter -> udp_listener.py (confirmed drowning + submerged)")
         print("\n".join(json.dumps(record, indent=2) for record in packets))
         return 0
     finally:

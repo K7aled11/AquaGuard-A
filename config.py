@@ -85,8 +85,11 @@ else:
     _device_env = _device_env.strip()
     DEVICE = int(_device_env) if _device_env.isdigit() else _device_env
 
-ESP32_IP = os.getenv("AQUAGUARD_ESP32_IP", "127.0.0.1")
+# UDP broadcast reaches ESP32 boards on the same Wi-Fi/hotspot without a fixed IP.
+# Set AQUAGUARD_ESP32_IP to an explicit address only when broadcast is unavailable.
+ESP32_IP = os.getenv("AQUAGUARD_ESP32_IP", "255.255.255.255")
 ESP32_PORT = _env_int("AQUAGUARD_ESP32_PORT", 5005, low=1, high=65535)
+ESP32_BROADCAST = ESP32_IP == "255.255.255.255" or ESP32_IP.endswith(".255")
 
 SHOW_WINDOW = _env_bool("AQUAGUARD_SHOW_WINDOW", True)
 SAVE_OUTPUT_VIDEO = _env_bool("AQUAGUARD_SAVE_VIDEO", True)
